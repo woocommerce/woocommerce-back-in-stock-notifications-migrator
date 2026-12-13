@@ -13,7 +13,7 @@ use WC_Unit_Test_Case;
  * this plugin being installed, and what the Tools entry and the double-send notice need before
  * they appear.
  *
- * @version 1.0.0
+ * @version x.x.x
  */
 class MigrationControllerTests extends WC_Unit_Test_Case {
 
