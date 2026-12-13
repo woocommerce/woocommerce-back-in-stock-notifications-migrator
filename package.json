@@ -81,7 +81,7 @@
 		}
 	},
 	"devDependencies": {
-		"@woocommerce/extension-tooling": "1.4.0"
+		"@woocommerce/extension-tooling": "1.5.0"
 	},
 	"scripts": {
 		"build:zip": "bash ./bin/build-zip.sh",
