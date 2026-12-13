@@ -168,7 +168,8 @@ class MigrationControllerTests extends WC_Unit_Test_Case {
 		$notice = $this->render_double_send_notice();
 
 		$this->assertStringNotContainsString( 'is-dismissible', $notice, 'A silenced warning is a duplicate email nobody saw coming.' );
-		$this->assertStringContainsString( 'page=wc-status&amp;tab=tools', $notice );
+		$this->assertStringContainsString( 'page=wc-status&tab=tools', html_entity_decode( $notice, ENT_QUOTES, 'UTF-8' ) );
+		$this->assertStringNotContainsString( 'page=wc-status&tab=tools', $notice );
 		$this->assertStringContainsString( 'plugins.php', $notice );
 	}
 
