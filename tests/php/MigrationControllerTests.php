@@ -13,7 +13,7 @@ use WC_Unit_Test_Case;
  * this plugin being installed, and what the Tools entry and the double-send notice need before
  * they appear.
  *
- * @version 1.0.0
+ * @version x.x.x
  */
 class MigrationControllerTests extends WC_Unit_Test_Case {
 
@@ -168,7 +168,8 @@ class MigrationControllerTests extends WC_Unit_Test_Case {
 		$notice = $this->render_double_send_notice();
 
 		$this->assertStringNotContainsString( 'is-dismissible', $notice, 'A silenced warning is a duplicate email nobody saw coming.' );
-		$this->assertStringContainsString( 'page=wc-status&amp;tab=tools', $notice );
+		$this->assertStringContainsString( 'page=wc-status&tab=tools', html_entity_decode( $notice, ENT_QUOTES, 'UTF-8' ) );
+		$this->assertStringNotContainsString( 'page=wc-status&tab=tools', $notice );
 		$this->assertStringContainsString( 'plugins.php', $notice );
 	}
 

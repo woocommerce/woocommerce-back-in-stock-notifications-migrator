@@ -28,11 +28,10 @@ jobs:
         contents: read
         actions: read
         pull-requests: read
-      uses: woocommerce/.github/.github/workflows/plugin-pr-ci.yml@75d9ac309f32345d4560a75b8681058e479d7b63 # shared @ 2026-11-18
+      uses: woocommerce/.github/.github/workflows/plugin-pr-ci.yml@e862b6fe5c0c04e3040611cd9b41b407b2deed24 # shared @ 2026-12-13
       with:
         slack-channel: '#team-somewherewarm-ci'
       secrets:
-        ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
         SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
 
     # Reserve both required check names for trunk so GitHub cannot reuse a result
@@ -57,7 +56,7 @@ jobs:
       timeout-minutes: 5
       permissions: {}
       steps:
-        - uses: woocommerce/.github/actions/check-pr-results@75d9ac309f32345d4560a75b8681058e479d7b63 # shared @ 2026-11-17
+        - uses: woocommerce/.github/actions/check-pr-results@e862b6fe5c0c04e3040611cd9b41b407b2deed24 # shared @ 2026-12-13
           with:
             ci-result: ${{ needs.ci.result }}
             version-result: ${{ needs.version-check.result }}

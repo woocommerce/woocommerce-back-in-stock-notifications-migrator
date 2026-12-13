@@ -176,13 +176,13 @@ importers:
   .:
     devDependencies:
       '@woocommerce/extension-tooling':
-        specifier: 1.4.0
-        version: 1.4.0
+        specifier: 1.5.0
+        version: 1.5.0
 
 packages:
 
-  '@woocommerce/extension-tooling@1.4.0':
-    resolution: {integrity: sha512-q9hU/tWHOI16kf9K1urHMsE8maN3M/FxtNJ7K+IlG6xWAQJWoboHdpBJlB1htiQYm0Rqg36an9qraoiQnqJctA==}
+  '@woocommerce/extension-tooling@1.5.0':
+    resolution: {integrity: sha512-klegcNr3fq9p/9rD9e5MKq6ukOWmOwvupqKlYX7qHbRa0dtS8uQfVpAtvLWjnoAUiefhs44X2A0je9Zonn4P+Q==}
     engines: {node: ^24.15.0}
     hasBin: true
 
@@ -193,7 +193,7 @@ packages:
 
 snapshots:
 
-  '@woocommerce/extension-tooling@1.4.0':
+  '@woocommerce/extension-tooling@1.5.0':
     dependencies:
       uglify-js: 3.19.3
 
