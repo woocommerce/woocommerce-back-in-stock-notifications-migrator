@@ -18,9 +18,19 @@ use WC_Unit_Test_Case;
  * Integration tests for the notifications section of the BIS migration: the candidate
  * predicate, the per-column mapping, the dry run, and the batch accounting invariant.
  *
- * @version 1.0.0
+ * @version x.x.x
  */
 class NotificationsMigratorTests extends WC_Unit_Test_Case {
+
+	/**
+	 * WooCommerce 11.4's Stock notifications report data store.
+	 */
+	private const REPORT_DATA_STORE = 'Automattic\WooCommerce\Admin\API\Reports\StockNotifications\DataStore';
+
+	/**
+	 * Transient holding that report's cache version.
+	 */
+	private const REPORT_CACHE_VERSION = 'woocommerce_reports_stock_notifications-transient-version';
 
 	/**
 	 * Migrator under test.
@@ -621,6 +631,77 @@ class NotificationsMigratorTests extends WC_Unit_Test_Case {
 			get_option( 'wc_bis_migration_has_legacy_links' ),
 			'A batch that migrated nothing must not register the link shim.'
 		);
+	}
+
+	/**
+	 * WooCommerce 11.4 caches its Analytics "Stock notifications" report under a transient
+	 * version that Core bumps only when its own data store saves or deletes a notification.
+	 * The migration inserts rows directly, so it has to bump the version itself, once for
+	 * the whole batch rather than once per row.
+	 *
+	 * @testdox a committed batch should clear the Stock notifications report cache once.
+	 */
+	public function test_a_committed_batch_clears_the_report_cache_once(): void {
+		if ( ! class_exists( self::REPORT_DATA_STORE ) ) {
+			$this->markTestSkipped( 'The Stock notifications report was added in WooCommerce 11.4.' );
+		}
+
+		LegacyStore::add_notification( array( 'product_id' => $this->product_id ) );
+		LegacyStore::add_notification(
+			array(
+				'product_id' => $this->product_id,
+				'user_email' => 'second@example.com',
+			)
+		);
+
+		set_transient( self::REPORT_CACHE_VERSION, 'primed' );
+
+		$bumps   = 0;
+		$counter = static function () use ( &$bumps ) {
+			++$bumps;
+		};
+		add_action( 'set_transient_' . self::REPORT_CACHE_VERSION, $counter );
+
+		try {
+			$outcomes = $this->migrate_all();
+		} finally {
+			remove_action( 'set_transient_' . self::REPORT_CACHE_VERSION, $counter );
+		}
+
+		$this->assertSame( 2, $outcomes[ Reporter::OUTCOME_MIGRATED ] ?? 0 );
+		$this->assertNotSame( 'primed', get_transient( self::REPORT_CACHE_VERSION ), 'The report must not keep serving numbers cached before the migration.' );
+		$this->assertSame( 1, $bumps, 'The cache is cleared once per batch, not once per row.' );
+	}
+
+	/**
+	 * @testdox a batch should migrate without touching a report cache that does not exist yet.
+	 */
+	public function test_a_batch_without_the_report_leaves_no_cache_version(): void {
+		if ( class_exists( self::REPORT_DATA_STORE ) ) {
+			$this->markTestSkipped( 'Only WooCommerce versions before 11.4 lack the Stock notifications report.' );
+		}
+
+		delete_transient( self::REPORT_CACHE_VERSION );
+
+		LegacyStore::add_notification( array( 'product_id' => $this->product_id ) );
+
+		$outcomes = $this->migrate_all();
+
+		$this->assertSame( 1, $outcomes[ Reporter::OUTCOME_MIGRATED ] ?? 0 );
+		$this->assertFalse( get_transient( self::REPORT_CACHE_VERSION ) );
+	}
+
+	/**
+	 * @testdox a dry run should leave the Stock notifications report cache alone.
+	 */
+	public function test_a_dry_run_leaves_the_report_cache_alone(): void {
+		LegacyStore::add_notification( array( 'product_id' => $this->product_id ) );
+
+		set_transient( self::REPORT_CACHE_VERSION, 'primed' );
+
+		$this->migrator->migrate_batch( $this->migrator->get_batch( 0, 500 ), new Writer( true ) );
+
+		$this->assertSame( 'primed', get_transient( self::REPORT_CACHE_VERSION ) );
 	}
 
 	/**

@@ -145,6 +145,8 @@ class Writer {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- transaction control; no WordPress API issues COMMIT, and it reads no rows to cache.
 		$wpdb->query( 'COMMIT' );
 
+		$this->invalidate_report_cache();
+
 		return $written;
 	}
 
@@ -364,6 +366,25 @@ class Writer {
 		}
 
 		return false !== update_post_meta( $product_id, $meta_key, $meta_value );
+	}
+
+	/**
+	 * Clear WooCommerce's cached Analytics "Stock notifications" report data.
+	 *
+	 * Core clears it only when its own data store saves or deletes a notification; rows
+	 * inserted here bypass that, so the report would keep showing pre-migration numbers.
+	 * The report arrived in WooCommerce 11.4 and its data store is not a public API, so
+	 * both the class and a callable static method are checked first.
+	 *
+	 * @return void
+	 */
+	private function invalidate_report_cache(): void {
+		$report_data_store = 'Automattic\WooCommerce\Admin\API\Reports\StockNotifications\DataStore';
+		$invalidate        = array( $report_data_store, 'invalidate_cache' );
+
+		if ( class_exists( $report_data_store ) && is_callable( $invalidate ) ) {
+			call_user_func( $invalidate );
+		}
 	}
 
 	/**

@@ -1,0 +1,4 @@
+Significance: patch
+Type: fix
+
+Fixed the WooCommerce Analytics Stock notifications report showing outdated numbers after a migration.
