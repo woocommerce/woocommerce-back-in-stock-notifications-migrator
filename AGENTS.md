@@ -34,7 +34,7 @@ What the scripts don't tell you:
 - PHPUnit finds tests by file name: `*Tests.php` in `tests/php` and `tests/isolated/mappers`, `test-*.php` in `tests/isolated`. A file named `FooTest.php` never runs.
 - On the host, `composer test:php:unit` needs `WP_TESTS_DIR` (the WordPress test library) and `WC_CORE_DIR` (`plugins/woocommerce` in a WooCommerce source checkout). `composer test:php:mappers` needs only `WC_CORE_DIR`.
 - Both Docker sites pin WooCommerce 11.2.0, the minimum, so tests of later features skip there. CI also runs the latest release and, every Monday, `trunk`. The `Test Runner` workflow runs any other version. For a local WooCommerce checkout, add `.wp-env.test.override.json` with `{"mappings":{"woocommerce-source":"/path/to/woocommerce"}}`.
-- Draft pull requests skip PHPUnit, the ZIP build and Plugin Check, and `Required checks` fails on purpose until the pull request is ready.
+- Draft pull requests skip PHPUnit (except the isolated suite), the ZIP build and Plugin Check, and `Required checks` fails on purpose until the pull request is ready.
 - CodeRabbit and the `AI Code Review` workflow review pull requests.
 
 ## Contracts specific to the migrator
