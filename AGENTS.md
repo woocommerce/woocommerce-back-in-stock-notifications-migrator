@@ -7,7 +7,7 @@ This plugin moves the subscribers, settings and per-product sign-up flags of the
 - The release ZIP has no `vendor/`: the main file loads `src/` with its own PSR-4 autoloader.
 - `src/Constants.php` names the tables, options and meta keys that classes share. Not every name is there: the map of the old settings is in `Migrators\OptionsMigrator`. The plugin has no tables: it reads the old extension's `woocommerce_bis_*` tables and writes to core's `wc_stock_notifications` tables.
 - `src/Runners/` holds the entry points: `ToolsRegistrar` for the Tools screen and `Cli` for WP-CLI. Both drive `MigrationBatchProcessor`, so batching has one implementation.
-- Migrators write only through `Writers\Writer`, so a dry run takes the same path and stores nothing. They report only through `Report\Reporter`, which logs ids and outcome codes, never rows: rows hold customer emails.
+- Migrators write only through `Writers\Writer`, so a dry run takes the same path and stores no migrated data. A CLI dry run still takes the real run lock and releases it when it ends. They report only through `Report\Reporter`, which logs ids and outcome codes, never rows: rows hold customer emails.
 - `tests/playground/` is the preview behind the "Test the build" comment on pull requests ([guide](tests/playground/README.md)).
 - Two names. The repository, the package and the ZIP file are `woocommerce-back-in-stock-notifications-migrator`. The slug, the main file, the text domain and the folder inside the ZIP are `back-in-stock-notifications-migrator-for-woocommerce`. Never rename that folder: existing sites would get a second copy instead of an update.
 
