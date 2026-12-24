@@ -65,7 +65,8 @@ The bump sets four version strings: the header `Version`, `WC_BIS_MIGRATOR_VERSI
 
 If a run fails:
 
-- **A job failed.** Fix the cause and re-run only the failed jobs. Once an attempt has checked the versions, the workflow refuses a full re-run.
+- **Start Release failed.** Re-run it only while neither the release branch nor the pull request exists: otherwise it stops at its first checks. If the branch was pushed, follow the recovery steps in the summary of the failed run.
+- **A Publish release job failed.** Fix the cause and re-run only the failed jobs. Once an attempt has checked the versions, the workflow refuses a full re-run.
 - **GitHub blocked the merge.** The release is already published. Fix the cause and re-run the failed jobs. If the pull request head changed or conflicts, finish the merge through the pull request after checking the tag, and keep new change files.
 - **The release needs source changes after it was tagged.** Coordinate before you start another run. Never alter the tag or ZIP of a published version.
 
