@@ -1,234 +1,87 @@
 # AGENTS.md — Back In Stock Notifications Migrator for WooCommerce
 
-Guide for coding agents: repository contracts, daily development, and validation. Parent SWW workspace instructions remain authoritative.
+This plugin moves the subscribers, settings and per-product sign-up flags of the Back In Stock Notifications extension into WooCommerce core's customer stock notifications. A merchant runs it once, from **WooCommerce → Status → Tools** or with `wp wc bis-migrate`, then deletes it. `MigrationController` registers the hooks and `Container::get()` builds every other class. Branch from `trunk` and merge by pull request. The minimum versions are in the plugin header: write PHP 7.4 syntax.
 
-## Project map
+## Layout
 
-A one-shot migration plugin: it moves the Back In Stock Notifications extension's subscribers, settings and per-product sign-up flags into WooCommerce Core's customer stock notifications (added in WooCommerce 11.2), then the merchant deletes it. It runs from **WooCommerce → Status → Tools** or `wp wc bis-migrate`.
-
-The plugin header requires PHP 7.4+ and sets the minimum WordPress and WooCommerce versions; the runtime check reads `WC_BIS_MIGRATOR_MIN_WC_VERSION`. Keep syntax compatible with PHP 7.4. The plugin is pure PHP: no Node dependencies, no build step, no `vendor/` in the release. `package.json` only holds the `pnpm run` scripts the other SWW extensions share, plus the `version` the release workflows read.
-
-It is a free WordPress.org plugin, so it differs from the other SWW extensions:
-
-- The slug, main file and text domain are `back-in-stock-notifications-migrator-for-woocommerce`; the repository is `woocommerce-back-in-stock-notifications-migrator`.
-- `readme.txt` is the WordPress.org readme. Its `Stable tag`, the header `Version`, `WC_BIS_MIGRATOR_VERSION` and the `package.json` `version` must agree, and both `changelog.txt` and the readme's `== Changelog ==` must list that version; `bin/check_versions.sh` enforces that in CI.
-- The release zip comes from `bin/build-zip.sh`, which ships every file of the checkout that `exclude.lst` does not list. Anything that must stay out of it needs a line there.
-- The shared scripts read the main file from package.json: `config.woo.mainFile`, or `name` plus `.php`. The repository name does not match the main file here, so `package.json` sets `config.woo.mainFile` and `config.woo.zip.root` (the plugin folder); keep both.
-- Without Composer, the plugin file registers its own PSR-4 fallback autoloader for `src/`.
-
-| Path | Purpose |
-| --- | --- |
-| `back-in-stock-notifications-migrator-for-woocommerce.php` | Bootstrap, version constants, WooCommerce version/class gates, admin notices, WP-CLI registration. |
-| `uninstall.php` | Deletes only this plugin's run-state options on the current site. |
-| `src/Constants.php` | Legacy table names, option names and meta keys, shared with Core's `LegacyLinkShim`. |
-| `src/Container.php`, `src/Requirements.php` | Service wiring and the checks that decide whether a migration can run. |
-| `src/MigrationController.php`, `src/MigrationRun.php`, `src/MigrationState.php` | Run orchestration, locks, cursors and resumable state. |
-| `src/Migrators/` | Notifications, options and product-meta migrators. |
-| `src/Mapping/` | Status, date and cancellation-source mapping; `LegacyHash`/`LegacyToken` digest legacy email-link tokens. |
-| `src/Runners/` | Tools screen entry (`ToolsRegistrar`), WP-CLI (`Cli`) and the `BatchProcessorInterface` runner. |
-| `src/Writers/Writer.php` | Writes into Core's `wc_stock_notifications` tables; honours dry runs. |
-| `src/Report/Reporter.php` | Run summaries for the Tools screen and CLI. |
-| `tests/php/` | PHPUnit suite on WooCommerce Core's own test framework, including `MultisiteTests`. |
-| `tests/isolated/` | Release tooling tests and the date and status mapper suite. The mappers load the release's WooCommerce enum files without booting WordPress. |
-| `tests/playground/` | The WordPress Playground preview behind the "Test the build" pull request comment (`.github/workflows/test-the-build.yml`): sample legacy data and a local Blueprint. See its `README.md`. |
-| `changelog.txt`, `changelog/` | The compiled changelog, and the change files pull requests add. See [Changelog](#changelog). |
-| `bin/` | `build-zip.sh` (release zip), `woo-config.sh` (tooling metadata), `hooks/php-lint.sh` (version and translation checks in CI), `hooks/php-tests.sh` (isolated mappers after native PHP), `check_versions.sh` (version agreement), `check_changelog.sh` (change file check) and the release scripts: `update_version.sh`, `sync_readme_changelog.sh`, `release.sh`. See [Release](#release). |
+- The release ZIP has no `vendor/`: the main file loads `src/` with its own PSR-4 autoloader.
+- `src/Constants.php` names every table, option and meta key. The plugin has no tables: it reads the old extension's `woocommerce_bis_*` tables and writes to core's `wc_stock_notifications` tables.
+- `src/Runners/` holds the entry points: `ToolsRegistrar` for the Tools screen and `Cli` for WP-CLI. Both drive `MigrationBatchProcessor`, so batching has one implementation.
+- Migrators write only through `Writers\Writer`, so a dry run takes the same path and stores nothing. They report only through `Report\Reporter`, which logs ids and outcome codes, never rows: rows hold customer emails.
+- `tests/playground/` is the preview behind the "Test the build" comment on pull requests ([guide](tests/playground/README.md)).
+- Two names. The repository, the package and the ZIP file are `woocommerce-back-in-stock-notifications-migrator`. The slug, the main file, the text domain and the folder inside the ZIP are `back-in-stock-notifications-migrator-for-woocommerce`. Never rename that folder: existing sites would get a second copy instead of an update.
 
 ## Commands
 
-Script names follow WooCommerce core (`plugins/woocommerce/package.json`), and pnpm and Composer use the same names. Arguments after the script name reach the underlying tool. `pnpm run lint` runs the static checks of pull request CI except PHPStan: `check:php` (the PHP gate CI runs) and, where the plugin has them, the JavaScript and Markdown checks. `pnpm run test` runs `test:php` and, where the plugin has them, the JavaScript and build tests. Run `pnpm run lint:php` for the full PHPCS report, `pnpm run lint:php:fix` to fix what PHPCS can, `pnpm run lint:php:syntax` for syntax checks, `pnpm run phpstan` for static analysis and `pnpm run test:php` for every PHPUnit suite that pull request CI runs. `pnpm run test:php:env` runs PHPUnit in the running tests site. `pnpm run build:zip` packages the current checkout as `deploy/<plugin-slug>.zip`, after `pnpm run build` in plugins with a build step. `env:start`, `env:stop`, `env:restart` and `env:destroy` are WooCommerce core's short forms of the `env:dev:*` commands. Install the tools in the [prerequisites](README.md#prerequisites) first.
+Setup: `pnpm install && composer install && composer install --working-dir=tools/php-stubs`. Every script is in `package.json` and `composer.json`. The ones you need most:
 
-### Setup and PHP checks
+| Task | Command |
+| --- | --- |
+| Lint | `composer check:php`; `composer lint:php:fix` fixes what PHPCS can |
+| PHPStan (level 8) | `composer phpstan` |
+| PHPUnit | `pnpm run test:php:env:setup` once, then `pnpm run test:php:env --filter <name>` |
+| PHPUnit on multisite | `pnpm run test:php:env:multisite --filter MultisiteTests` |
+| Tests without WordPress | `composer test:php:isolated` |
+| ZIP | `pnpm run build:zip`, or `bash bin/build-zip.sh <commit>` to package a commit |
+| Development site | `pnpm run env:dev:start` ([first steps](README.md#development)) |
 
-```bash
-composer install
-composer check:php              # PHP syntax and PHPCS checks used by CI
-composer lint:php:syntax        # PHP syntax check (php -l)
-composer lint:php               # PHPCS (phpcs.xml.dist, WooCommerce-Core)
-composer lint:php:fix           # PHPCBF
-composer phpstan                # PHPStan level 8 (phpstan.neon.dist, phpstan-baseline.neon)
-composer lint:phpstan:baseline:update
-composer test:php:isolated      # tests/isolated/, no WordPress or database needed
-composer test:php:mappers       # WC_CORE_DIR points to the WooCommerce plugin directory
-bash bin/check_versions.sh      # header, constant, Stable tag, package.json and changelogs agree
-```
+Before you push, run `composer check:php`, `composer phpstan` and the tests your change touches. No Git hook runs them for you.
 
-CI also audits translatable strings with `wp i18n make-pot` (see `bin/hooks/php-lint.sh`) and fails on any warning, such as a missing translator comment or a placeholder that differs between singular and plural.
+What the scripts don't tell you:
 
-PHPStan (`composer phpstan`) also needs the WooCommerce declarations `php-stubs/woocommerce-stubs` omits. They come from the public `woocommerce/php-stubs` package, installed separately in `tools/php-stubs`:
+- CI also runs `bash bin/hooks/php-lint.sh`, which `pnpm run lint` skips: the version check, then `wp i18n make-pot`, where any warning fails. It needs WP-CLI.
+- `composer phpstan` needs the stubs in `tools/php-stubs`. Their lock file is not committed, so CI installs the newest: `composer update --working-dir=tools/php-stubs` does the same. Don't regenerate `phpstan-baseline.neon` to hide a finding.
+- PHPUnit finds tests by file name: `*Tests.php` in `tests/php` and `tests/isolated/mappers`, `test-*.php` in `tests/isolated`. A file named `FooTest.php` never runs.
+- On the host, `composer test:php:unit` needs `WP_TESTS_DIR` (the WordPress test library) and `WC_CORE_DIR` (`plugins/woocommerce` in a WooCommerce source checkout). `composer test:php:mappers` needs only `WC_CORE_DIR`.
+- Both Docker sites pin WooCommerce 11.2.0, the minimum, so tests of later features skip there. CI also runs the latest release and, every Monday, `trunk`. The `Test Runner` workflow runs any other version.
+- Draft pull requests skip PHPUnit, the ZIP build and Plugin Check, and `Required checks` fails on purpose until the pull request is ready.
+- CodeRabbit and the `AI Code Review` workflow review pull requests.
 
-```bash
-composer install --working-dir=tools/php-stubs
-```
+## Contracts specific to the migrator
 
-`phpstan.neon.dist` includes the package's WooCommerce supplement. `supplements/woocommerce-internal.php` loads the supplement for the installed `php-stubs/woocommerce-stubs` version, so a Dependabot bump needs no change here. `tools/php-stubs/composer.lock` is not committed, so CI always installs the newest generated stubs; locally, `composer update --working-dir=tools/php-stubs` picks them up.
+- **Nothing registers without legacy data.** The Tools entry, the double-send notice and `wp wc bis-migrate` exist only when the Customer stock notifications feature is on and the old extension's `wc_bis_db_version` option exists. `MigrationController::register()` checks both from autoloaded options, with no query.
+- **Keys written for WooCommerce core.** The `wc_bis_migration_has_legacy_links` option and the `_wc_bis_legacy_*` notification meta, in the digest format of `Mapping\LegacyHash`, are for core's `LegacyLinkShim`. They exist so that links in emails the old extension sent keep working after this plugin is deleted: never rename a key or change the format. `uninstall.php` leaves them, `wc_bis_db_version` and all migrated rows in place. `LegacyHashTests` compares both sides, and skips when WooCommerce has no shim.
+- **WooCommerce `Internal` classes.** They carry no backward compatibility promise, so `wc_bis_migrator_has_required_wc_classes()` lists the ones the plugin uses and gates the boot: add any new one. Raising the minimum WooCommerce version is a breaking change. It touches the plugin header, `WC_BIS_MIGRATOR_MIN_WC_VERSION`, `.wp-env.json`, `.wp-env.test.json`, `php-stubs/woocommerce-stubs` in `composer.json`, `README.md` and `readme.txt`.
+- **Public surface.** The `wc_bis_migrator_batch_size` filter, `wp wc bis-migrate status`, `wp wc bis-migrate run` and its flags (`--section`, `--batch-size`, `--dry-run`, `--force`, `--retry-failed`, `--max-batches`, `--yes`), the global `wc_bis_migrator_*` functions and the `WC_BIS_MIGRATOR_*` constants.
+- **Run state.** The Tools screen and the CLI share one run through the `wc_bis_migration_*` options. A run stopped on one plugin version may resume on the next, so stored state must stay readable across releases. Markers on the rows (`_wc_bis_legacy_id_*`, `_wc_bis_migration_failed`) record what has migrated: the state option is only a cache. On multisite everything is per site, and `--url` picks the site.
 
-### Unit tests
+## Rules for every change
 
-Host PHPUnit uses WooCommerce’s test framework from a monorepo checkout and the WordPress test library:
+Updates land on live stores with years of data and other people's code attached. Anything reachable from outside the plugin is a contract: public and protected methods, hooks with their arguments and timing, templates and their variables, script and style handles, CSS classes, REST routes and schemas, and option, meta, table and scheduled action names.
 
-```bash
-WP_TESTS_DIR=/path/to/wordpress-tests-lib \
-WC_CORE_DIR=/path/to/woocommerce/plugins/woocommerce \
-pnpm run test:php
+- **Add, don't change.** Never rename or remove a contract in place. Add the new one, mark the old one `@deprecated` and keep both working. Retire hooks with `do_action_deprecated()` or `apply_filters_deprecated()`. Append hook arguments; never reorder or remove them. To rename a script or style handle, keep the old one as an alias that depends on the new one.
+- **Types break callers.** Don't add parameter or return types, `strict_types`, `===` or a strict `instanceof` to code that has shipped: meta and options arrive as `''`, `false` and numeric strings. Never type the parameters of a hook callback or the return of a filter callback. Check the value in the body and pass on unchanged what you don't recognize.
+- **Keep overridable methods running.** A fast path that skips a public or protected method switches off third-party subclasses.
+- **A new method on an interface that others implement is breaking.** Put it on the concrete class or on a new interface.
+- **Check what filters return** before you index it or pass it on, and fall back to a real default, not `0`, `''` or `[]`. `WP_Error` is truthy, so use `is_wp_error()`.
+- **Guard optional APIs** with `method_exists()`, `function_exists()` or `class_exists()`. WooCommerce classes differ between the versions the plugin supports.
+- **When you remove a filter for a moment,** check `has_filter()` first, then restore the same callback and priority, and only if you removed it.
+- **Assume no context.** Code runs in admin, REST, CLI, cron and AJAX, where `$post`, the cart and the session may not exist. Multisite, subdirectory installs and a relocated `wp-content` must keep working: build paths and URLs with WordPress functions.
+- **Stored data needs a migration** that existing sites reach: gated on the stored version with a new version key, safe to run twice, and batched when the data can be large. Read old and new formats until it finishes. The previous release must still run on migrated data. Never change a default on existing sites or rename a cron hook or scheduled action. An option or meta key you stop using stays in the database: keep reading it or migrate it.
+- **Use core APIs:** CRUD objects and `wc_get_orders()` (direct order SQL breaks HPOS), `wc_get_template()`, Action Scheduler, `wp_remote_get()`, `wc_price()`. Look for an existing helper before you write one.
+- **Security:** a capability check and a nonce on every state change, `$wpdb->prepare()` for SQL, `wp_unslash()` then sanitize on input, escape at output, a real `permission_callback` on REST routes, `wp_safe_redirect()`. No `unserialize()` on input, no secrets or personal data in logs.
+- **Performance:** no unbounded queries, no queries in loops, no heavy work on `init` or `plugins_loaded`.
+- **Tests:** cover the branches you add, including empty, error and old-format input. A test that still passes with the fix reverted proves nothing. Say what is untested rather than write a hollow test.
+- **Strings:** translate what people see, ability labels and REST error messages included, with the plugin's text domain. Text that only developers or agents read (ability and schema descriptions, WP-CLI output, `_doing_it_wrong()` and deprecation notices) stays in English, without translation functions.
+- **DocBlocks:** `@version x.x.x` on the docblock of any class, trait or interface you modify, `@since x.x.x` on new methods and hooks. `x.x.x` is literal: the release replaces it. CI checks it.
+- **Scope:** change what the task needs. No drive-by refactors, renames or reformatting.
 
-WP_MULTISITE=1 WP_TESTS_DIR=... WC_CORE_DIR=... pnpm run test:php:unit   # multisite leg
-```
+If a change touches a contract, say so in the pull request: what changed, who could depend on it, and why it is safe. If you can't tell, stop and ask.
 
-Run `pnpm run test:php:env:setup` once to prepare the disposable Docker test site. The setup fetches the tagged WooCommerce source and installs the test dependencies. Run `pnpm run test:php:env` with a PHPUnit filter, or run `pnpm run test:php:env:multisite --filter MultisiteTests` for network coverage. Run the mapper suite separately with `WC_CORE_DIR=/path/to/woocommerce/plugins/woocommerce pnpm run test:php:mappers`. Use `pnpm run env:dev:start` for the persistent development site. Test reset and teardown operate on the test profile. See [Development](README.md#development) for ports, local core overrides and cleanup commands.
+## Changelog and release
 
-CI runs four legs (`config.woo.phpunit.legs`): PHP 7.4 on the oldest supported WordPress and the minimum WooCommerce from the plugin header (the supported floor), PHP 8.4 on the latest WordPress and WooCommerce, single site and multisite, and PHP 8.5 on the latest of both. Each leg runs the mappers in a separate PHP process against the same WooCommerce source files. The weekly Cron CI uses WooCommerce `trunk` (`config.woo.phpunit.scheduledWc`). To run the suite or Plugin Check against another WordPress version or WooCommerce ref, dispatch the **Test Runner** workflow (`manual-ci.yml`).
-
-### Release zip
-
-```bash
-pnpm run build:zip                    # deploy/woocommerce-back-in-stock-notifications-migrator.zip
-bash bin/build-zip.sh <commit>        # the files committed at <commit>, into the same path
-unzip -l deploy/*.zip                 # confirm only the plugin file, readme, changelog.txt, LICENSE, uninstall.php and src/
-```
-
-Plugin Check runs against this zip, not the repository. Local builds package the checkout as it is, untracked files included. Pass a commit to package exactly what it holds.
-
-The release workflows use `pnpm run build:zip`. The zip file is named after the package.json `name`, which is the name they look for. The folder inside it is `back-in-stock-notifications-migrator-for-woocommerce`, the slug WordPress installs the plugin under; do not rename it, or existing installs get a second copy instead of an update.
-
-### Changelog
-
-`changelog.txt` is **generated**. Never edit it by hand. Add release entries as change files in `changelog/`. [Jetpack Changelogger](https://github.com/Automattic/jetpack-changelogger) compiles them into `changelog.txt` at release time.
-
-```bash
-pnpm run changelog add          # Interactive: significance, type, and the entry
-pnpm run changelog validate     # Check every change file under changelog/
-pnpm run changelog:check        # What CI runs: this branch has a valid change file
-```
-
-`changelog:check` also counts a change file that is only staged or still untracked, and says so in its listing. CI diffs commits, so an uncommitted change file is one CI will never see.
-
-`changelog add` names the file after the current git branch. Commit it with the rest of the pull request:
-
-```text
-Significance: patch
-Type: fix
-
-Declared compatibility with the Cart and Checkout blocks.
-```
-
-| Field | Values | Notes |
-| --- | --- | --- |
-| `Significance` | `patch`, `minor`, `major` | Only `patch` may have an empty entry. Versions are set at release time, so this does not pick the next version. |
-| `Type` | `add`, `fix`, `tweak`, `dev` | Becomes the `* Fix - ...` prefix in `changelog.txt`. Entries are grouped by type in that order. |
-| Entry | One line | Multi-line entries are rejected: every line after the first is re-read as its own entry when the changelog is next parsed. Put extra detail in a `Comment:` header instead, which is not compiled into `changelog.txt`. |
-
-The `Check changelog` CI job requires a change file unless the pull request has the **`no changelog`** label, which applies to changes that need no entry (CI, tooling, docs). The job still validates any change file added by a labeled pull request. Release branches and Dependabot pull requests skip the check.
-
-Composer installs `woocommerce/extension-changelogger` as a development dependency. The plugin configures the formatter under `extra.changelogger` in `composer.json`.
-
-### Release
-
-Releases are started from `trunk` via the `Start Release` GitHub Actions workflow. It needs an open milestone titled after the version. On a `release/X.Y.Z` branch it:
-
-- bumps `package.json`, the header `Version`, `WC_BIS_MIGRATOR_VERSION`, `Stable tag` and the tested-up-to headers, and replaces every `x.x.x` placeholder outside `tests/` (`bin/update_version.sh`);
-- compiles `changelog/` into a `= X.Y.Z - YYYY-MM-DD =` section of `changelog.txt` and deletes the change files it consumed;
-- copies that section to the top of `== Changelog ==` in `readme.txt`, which is what WordPress.org shows (`bin/sync_readme_changelog.sh`);
-- opens a release PR against `trunk`.
-
-`== Upgrade Notice ==` in `readme.txt` is not generated. Add a `= X.Y.Z =` entry to the release PR by hand when the release needs one.
-
-Run `Publish release` from `trunk` with the release branch as input. It checks the versions, builds the zip, tags the bare version (`X.Y.Z`), publishes a GitHub release with the zip attached, and rolls the milestone over. Building a zip does not authorize starting a release.
-
-A release currently ends at the GitHub release, because the plugin has no WordPress.org slug yet. Adding `config.woo.release.wpOrgSlug` to `package.json` (the slug WordPress.org grants), with the top-level `config.wp_org_slug` set to the same slug (woo-product-deploy reads that one), and making the `ORG_DEPLOY_SECRET`, `WPORG_USERNAME` and `WPORG_PASSWORD` secrets available turns on the WordPress.org deploy; the workflow needs no change. The zip's top-level folder must equal that slug. It is `back-in-stock-notifications-migrator-for-woocommerce` today, set by `config.woo.zip.root`.
-
-
-Set `@version x.x.x` on the class docblock when modifying a class, trait, or interface. The release bump replaces `x.x.x` with the released version. Enforced in CI by `ci.yml`.
+- A user-visible change needs one change file in `changelog/`, committed with the pull request. `pnpm run changelog add` writes it and `pnpm run changelog:check` runs the check CI runs. CI reads commits, so an uncommitted file does not count.
+- The file has `Significance: patch|minor|major`, `Type: add|fix|tweak|dev`, a blank line, then one line of text. A second line would be read as another entry: put extra detail in a `Comment:` header.
+- CI, tooling and docs changes need no entry. The pull request gets the `no changelog` label instead.
+- Never edit `changelog.txt`, the `== Changelog ==` section of `readme.txt` or a version string. The release writes them, and `bin/check_versions.sh` fails when they disagree.
+- Releases run from the `Start Release` and `Publish release` workflows ([steps](README.md#releasing)). Never push to `trunk` or start a release yourself.
 
 ## Shared tooling
 
-The standard caller workflows in `.github/workflows/` and the common `bin/` scripts are shared across the extension repositories. Extensions that run E2E share `bin/e2e.sh`. Some extensions have additional workflows for build previews, snapshots, or other repo-specific checks. Keep shared tooling in sync across its callers. The following settings and files vary by extension.
+The workflows in `.github/workflows/` call pinned workflows in [`woocommerce/.github`](https://github.com/woocommerce/.github), which also holds the release scripts. `bin/build-zip.sh`, `bin/install.sh` and `bin/woo-config.sh` are launchers for `@woocommerce/extension-tooling`. Change shared behavior there, not here. This repository owns:
 
-- `package.json` `config.woo`. `bin/woo-config.schema.json` documents every key, `bash bin/woo-config.sh` validates the object against it and prints it with every default applied, and the shared files read it only through that script. It holds the plugin slug (default: the `package.json` name), the capabilities (`js`, `jsTests`, `buildTests`, `e2e`, `phpunit`, `isolated`, `integration`, `qit`, `pluginCheck`), the ZIP settings, the version strings in `versionPatterns`, the Plugin Check settings, the PHPUnit legs, the private plugins and the release target.
-- The data files the shared files read: `exclude.lst`, `.github/paths-filter.yml`, `.github/product-filter.yml`, `.wp-env*.json`, the PHPCS and PHPStan configs, and the tests.
-- The package scripts the workflows call by name: `build`, `build:zip`, `check:js`, `lint:md:docs`, `test:js`, `test:build`, `test:e2e`, `test:e2e:install`, `wp-env:e2e` and `env:test:e2e:seed`, plus Composer's `check:php`, `phpstan`, `test:php:unit` and `test:php:isolated`.
-- Hooks in `bin/hooks/`, which shared files run when they exist: `e2e-prepare.sh` at the end of `bin/e2e.sh prepare`, `build-zip-stage.sh <folder>` on the staged ZIP folder, `package-check.sh <zip>` on the built ZIP in CI, `php-lint.sh` after `composer check:php` in CI, `php-tests.sh` after each PHPUnit leg, and `php-tests-provision.sh` for PHPUnit legs with `"provision": "hook"`.
-
-`exclude.lst` lists the paths that stay out of the ZIP, one `zip -x` wildcard per line, matched against `<plugin folder>/<path>`. A leading `/` anchors a line at the plugin folder, and `#` starts a comment.
-
-The migrator uses `bin/hooks/php-lint.sh` for version and translation checks and `bin/hooks/php-tests.sh` for isolated mapper tests. It has no JavaScript, browser tests or QIT, and releases to WordPress.org (`config.woo.release.target`).
-
-## Repository compatibility contracts
-
-**Contracts with WooCommerce Core.** The migration writes data that Core keeps using after this plugin is deleted:
-
-- Core's `LegacyLinkShim` (`Automattic\WooCommerce\Internal\StockNotifications\Compat`) answers `bis_unsub` and `bis_ver` links from already-delivered legacy emails. It reads the `wc_bis_migration_has_legacy_links` option and the legacy-token digests this plugin writes as `_wc_bis_legacy_*` notification meta, in the format `Mapping\LegacyHash` defines. Core spells these strings and the format out independently, and the links sit in inboxes indefinitely: never rename the keys or change the digest format.
-- `uninstall.php` deliberately leaves `wc_bis_migration_has_legacy_links`, the legacy extension's `wc_bis_db_version` and all migrated rows and meta in place. Keep it that way.
-- The plugin depends on WooCommerce `Internal` classes (`StockNotifications`, `StockNotificationsDataStore`, `BatchProcessingController`, `BatchProcessorInterface`). They carry no backwards-compatibility promise, so `wc_bis_migrator_has_required_wc_classes()` gates the boot. Verify against the WooCommerce version being tested, and treat raising `WC_BIS_MIGRATOR_MIN_WC_VERSION` as a breaking change.
-
-**Public surface.** The `wc_bis_migrator_batch_size` filter, the `wc bis-migrate` command and its flags (`--section`, `--batch-size`, `--dry-run`, `--force`, `--retry-failed`, `--max-batches`, `--yes`), the global `wc_bis_migrator_*` functions and the `WC_BIS_MIGRATOR_*` constants.
-
-**Run state.** Runs are batched, resumable and shared between the Tools screen and CLI through the `wc_bis_migration_*` options. A migration interrupted on one plugin version may be resumed on the next, so keep stored state readable across releases. On multisite everything is per site; `--url` selects the site.
-
-## Shared implementation safeguards
-
-These safeguards complement the repository-specific guidance. In the SWW workspace, the parent `AGENTS.md` remains authoritative for approvals, GitHub writes, and Linear workflow. Local instructions do not relax it.
-
-### Compatibility and extension contracts
-
-- Preserve existing public classes, interfaces, functions, methods, constants, signatures, hooks, hook timing, CSS classes, externally consumed file paths, templates, saved markup, and persisted formats. Assume unseen consumers in extensions, themes, and merchant snippets. Treat changes to any exposed surface as high-risk: state what changes, who could consume it, and why it is safe or how consumers can migrate in the PR description. When in doubt, assume the surface is exposed. If that impact cannot be established, stop and flag it for review before changing it.
-- Deprecate instead of removing or renaming a public contract in place. Mark the old symbol `@deprecated` and keep it working alongside its replacement for a migration window. Append hook arguments; do not remove or reorder existing ones, or change when or whether a hook fires without assessing consumers. Retire hooks through `do_action_deprecated()` or `apply_filters_deprecated()`.
-- Adding a required interface method breaks existing implementers and must be flagged explicitly. Prefer a compatible concrete-class addition, a separate interface, or a default implementation in an existing abstract base where that fits the extension contract. Removing an interface requirement does not make an implementation's extra method invalid, but it changes the contract available to consumers. Assess both callers and implementers.
-- Public and protected overrides are contracts, including whether they run. A fast path that skips an overridable method can disable third-party behavior without changing a signature. Preserve those calls or treat the change as breaking.
-- Adding or tightening parameter/return types can reject previously accepted values or break subclasses. Check actual inputs, including `null`, `false`, empty values from metadata, and numeric-string IDs; PHP still coerces some scalar values in weak mode. Adding `declare(strict_types=1)` changes scalar checks on calls made from that file. Tightening a comparison to `===` or adding a strict `instanceof` check can also reject values that shipped code accepted.
-- Do not add parameter or return types to filter callbacks, or parameter types to action callbacks. Validate values in the body before passing them to typed code. A filter must preserve an unexpected value unchanged rather than discard another extension's customization. Action return values are ignored.
-- Registered script/style handles are public contracts, including handles registered incidentally. Preserve old handles during renames as aliases depending on the new handle; do not load the same file twice.
-- Guard global and lifecycle dependencies in admin, REST, CLI, cron, AJAX, webhook, and frontend contexts. Do not assume `$post`, `$wp_query`, a session, or a cart exists. Use `function_exists()` / `class_exists()` for optional symbols, `isset()` for variables, and `did_action()` for lifecycle state. Verify that `WC()` and the required component are initialized before dereferencing them.
-- Account for multisite storage: site versus network options (`get_option()` / `get_site_option()`), per-site tables, roles, capabilities, and upload paths. For changes that read or write site state, state whether multisite behavior was verified and report when it was not tested.
-- Support subdirectory installs, relocated `wp-content`, and reverse proxies. Derive paths and URLs with WordPress APIs such as `plugins_url()`, `plugin_dir_path()`, and `wp_upload_dir()`; preserve the distinction between `home_url()` and `site_url()`.
-
-### Upgrades and persistent data
-
-When a change introduces or alters persistent state:
-
-- Add a stored version and a version-gated migration reachable by existing installs. Fresh-install setup alone is insufficient. Never edit or reuse an already-shipped migration version.
-- Make migrations idempotent and batch large updates, using Action Scheduler where appropriate. New code must read both old and new formats until the migration completes, including requests before cron runs. A synchronous update over an unbounded table can time out on a large store.
-- Preserve compatibility with the previous release after migration so rolling back does not fatal or corrupt data. Retain readable old formats for a transition period.
-- Do not silently change defaults for existing stores; gate new defaults to new installs.
-- Preserve cron/action names with queued jobs and stored option/meta keys, or provide a migration and transition path. Do not assume removing code removes stored data; keep its read path or clean it up through a migration that preserves rollback compatibility.
-
-### Core APIs, security, and defensive coding
-
-Use WordPress/WooCommerce APIs and existing repository abstractions before adding helpers. Hand-written replacements can lose HPOS compatibility, filters, caching, and theme overrides.
-
-| Instead of | Use |
-| --- | --- |
-| `curl_*` or `file_get_contents()` on a URL | `wp_remote_get()`, `wp_remote_post()` |
-| Hand-built database queries | `wc_get_orders()`, `wc_get_products()`, `WP_Query`; use `$wpdb->prepare()` when direct SQL is required |
-| Direct product or order metadata reads | The relevant WooCommerce CRUD getters and data stores |
-| Manual price, decimal, or date formatting | `wc_price()`, `wc_format_decimal()`, `wc_get_price_to_display()`, `date_i18n()` |
-| Ad-hoc statics or options used as a cache | Transients, `wp_cache_*`, `WC_Cache_Helper` |
-| Custom `wp_cron` plumbing | Action Scheduler |
-| Custom regex or `strip_tags()` sanitizing | `wc_clean()`, `sanitize_text_field()`, `wp_kses_post()`, `absint()` |
-
-Build on existing extension points such as `WC_Data`, `WC_Data_Store_WP`, `WC_Settings_Page`, `WC_Integration`, `WC_Email`, `WP_List_Table`, and `WP_REST_Controller`, or the repository's own base classes. Check existing helpers before adding a parallel implementation.
-
-- Validate filter results before indexing or passing them to typed APIs, including filterable WooCommerce helpers such as `wc_get_image_size()`. Use a meaningful supported default; an arbitrary `0`, `''`, or `[]` can break image dimensions, prices, or quantities.
-- Check optional methods with `method_exists()` and optional functions/classes with `function_exists()` / `class_exists()` across supported versions. Branch on `is_wp_error()` explicitly; `WP_Error` is truthy. Handle or propagate a returned error rather than silently discarding it. Validate array/object shapes before accessing keys that may be absent; use `isset()` or `array_key_exists()` as appropriate when `null` is meaningful.
-- Before changing filter registrations, inspect `has_filter()` and retain the callback and priority. Restore only state this operation changed; cleanup must not remove registrations owned by the caller or restore state on a path that never changed it.
-- Require authorization/capability checks such as `current_user_can()` for state changes and appropriate nonce checks (`check_admin_referer()`, `check_ajax_referer()`, `wp_verify_nonce()`) for cookie-authenticated requests. Admin location alone is not protection. REST routes need a real `permission_callback`, never `__return_true` on a write, plus argument `validate_callback` / `sanitize_callback` definitions.
-- Apply `wp_unslash()` to slash-escaped WordPress input, such as `$_GET`, `$_POST`, and `$_REQUEST`, before sanitizing with the appropriate API. Do not unslash already-decoded REST/JSON values again. Escape at output for its context (`esc_html()`, `esc_attr()`, `esc_url()`, `wp_kses_post()`); escaping at assignment before concatenation does not protect the final output. Prepare interpolated SQL with `$wpdb->prepare()`; `%i` supports identifiers on WordPress 6.2+, and identifiers still need an allowlist where appropriate.
-- Do not pass untrusted input to raw `unserialize()` or allow untrusted objects to be instantiated; use an existing safe decoder where the format requires one. Do not evaluate input as code, construct callables from user input, or allow unrestricted uploads. Use `wp_safe_redirect()` for user-influenced redirects and keep secrets and personal data out of source and logs.
-- Avoid unbounded queries/updates, repeated queries in loops, `'posts_per_page' => -1` on unbounded sets, and `meta_query` on an unindexed key over a large table. Keep expensive work off unconditional `init` / `plugins_loaded` paths when it belongs behind a condition, cache, or admin guard. Reuse existing caches, invalidate them on writes, and batch expensive work with a bounded memory footprint.
-
-### Validation and change scope
-
-- Keep changes focused; preserve existing conventions and supported runtimes. Edit the actual source files, not generated output, using the repository's asset map.
-- For behavior fixes, reproduce the failure at the relevant test layer and verify the result. Cover the happy path and boundary/error inputs, `null` / `false` / empty values, filtered values, existing data, and affected integrations. Give migrations, capability/nonce checks, and price/quantity calculations particular attention because silent failures are costly.
-- Extend an existing test instead of adding a near-duplicate. Use meaningful assertions: a test that only repeats a mock's configured return value, or still passes when the fix is reverted, does not establish the fix. If the repository has no fixture for a layer, report it as untested instead of writing a hollow test.
-- Use the repository's existing test frameworks. Run checks appropriate to the changed files and report failures, skipped checks, and untested layers accurately. Documentation changes need command/path and formatting verification, not invented runtime tests.
-- Use isolated worktrees and environment ports where the repository supports them. Follow Linear-generated branch names when working from an issue. Keep commits small and stage only intended paths; never bypass hooks to force a commit through.
-- Follow the current PR template. Changelog exemptions and milestone automation differ by repository: describe the actual workflow and missing automation rather than inventing checkboxes, changing labels without authorization, or claiming checks passed.
-
-## Contribution and tooling notes
-
-- Follow the parent SWW instructions for Git/Linear work and the repository's `.github/PULL_REQUEST_TEMPLATE.md`. Use the global authenticated `gh` CLI for GitHub operations; commit, push, and draft-PR creation each need their own authorization.
-- CI (`.github/workflows/ci.yml`) runs each check only when its inputs change; drafts skip PHPUnit and Plugin Check, and `Required checks` always fails on a draft. Mark the PR ready for review to get the full result.
-- The template has no auto-assign-milestone checkbox. Report that missing control instead of inventing a checked box. The release workflows require and roll over the release milestone, but pull requests are not assigned to it automatically.
-- There is no QIT run: the plugin is not a WooCommerce.com marketplace product.
-- CodeRabbit reviews pull requests (`.coderabbit.yaml`). Review rules for PHP DocBlock version tags live in `.github/instructions/php.instructions.md`. Continue following the configured coding standards when editing PHP.
+- `config.woo` in `package.json`: main file, capabilities, ZIP settings, version patterns, PHPUnit legs and the release target. `bash bin/woo-config.sh` validates it and prints it with defaults.
+- `exclude.lst`: paths left out of the ZIP, one `zip -x` pattern per line. A leading `/` anchors a pattern at the plugin folder. Everything else in the checkout ships, untracked files included, and CI runs Plugin Check on the result. List each new file that must not ship, here and under `export-ignore` in `.gitattributes`.
+- `bin/hooks/`: CI runs `php-lint.sh` after `composer check:php`, and `php-tests.sh` (the mapper tests) after each PHPUnit leg.
+- The script names the workflows call: pnpm's `build:zip` and `test:build`, Composer's `check:php`, `phpstan`, `test:php:unit` and `test:php:isolated`, and `bin/install.sh`. Don't rename them.
+- The tooling version. When you change `@woocommerce/extension-tooling` in `package.json`, update the fallback version and SHA-512 in `bin/extension-tooling.sh` too. `pnpm run test:build` compares them.
