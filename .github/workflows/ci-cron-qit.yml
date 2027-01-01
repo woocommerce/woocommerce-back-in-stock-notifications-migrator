@@ -16,7 +16,7 @@ jobs:
     # without config.woo.capabilities.qit skip it.
     qit:
         name: QIT
-        uses: woocommerce/.github/.github/workflows/plugin-cron-qit.yml@e862b6fe5c0c04e3040611cd9b41b407b2deed24 # shared @ 2026-12-13
+        uses: woocommerce/.github/.github/workflows/plugin-cron-qit.yml@6b004b18a04a66ade7f01dec28ac056e891686a7 # shared @ 2026-12-13
         with:
           slack-channel: '#team-somewherewarm-ci'
         secrets:
