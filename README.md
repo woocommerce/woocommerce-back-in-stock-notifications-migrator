@@ -76,4 +76,4 @@ If a run fails:
 
 ## Maintainers
 
-The `@woocommerce/somewherewarm` team maintains this repository. `.github/workflows/request-review.yml` asks the team to review pull requests from outside it.
+The `@woocommerce/somewherewarm` team maintains this repository.

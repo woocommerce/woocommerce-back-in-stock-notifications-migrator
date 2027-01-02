@@ -1,8 +1,7 @@
 version: 2
 updates:
   # SHA-pinned Actions get no Dependabot security alerts, so these monthly
-  # version-update PRs are how the pins stay current. Review each bump; the
-  # auto-merge workflow only merges security advisories.
+  # version-update PRs are how the pins stay current. Review each bump.
   - package-ecosystem: 'github-actions'
     directories:
       - '/'
